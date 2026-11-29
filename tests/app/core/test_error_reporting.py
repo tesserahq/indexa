@@ -8,6 +8,7 @@ import rollbar
 from celery.signals import (
     after_setup_logger,
     after_setup_task_logger,
+    task_failure,
     worker_process_init,
 )
 
@@ -72,6 +73,30 @@ def test_failed_celery_task_reaches_rollbar(reports):
 
     assert result.failed()
     assert any(call.args[0][0] is socket.gaierror for call in reports.call_args_list)
+    assert any(
+        call.kwargs.get("extra_data") == {"task": fail.name, "task_id": result.id}
+        for call in reports.call_args_list
+    )
+
+
+def test_task_failure_reports_traceback_with_task_context(reports):
+    task = Mock()
+    task.name = "app.tasks.index_entity_task"
+    try:
+        raise socket.gaierror(-3, "Temporary failure in name resolution")
+    except socket.gaierror as error:
+        exc_info = (type(error), error, error.__traceback__)
+        task_failure.send(
+            sender=task,
+            task_id="task-123",
+            exception=error,
+            einfo=SimpleNamespace(exc_info=exc_info),
+        )
+
+    reports.assert_called_once_with(
+        exc_info,
+        extra_data={"task": "app.tasks.index_entity_task", "task_id": "task-123"},
+    )
 
 
 @pytest.mark.parametrize("production,token", [(False, "test-token"), (True, None)])

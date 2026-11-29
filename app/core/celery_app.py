@@ -1,4 +1,5 @@
 # pyright: reportMissingTypeStubs=false
+import rollbar
 from celery import Celery
 from tessera_sdk.config import get_settings as get_sdk_settings
 
@@ -38,8 +39,33 @@ celery_app.autodiscover_tasks(["app.tasks"])  # ensure tasks are registered expl
 from celery.signals import (  # noqa: E402
     after_setup_logger,
     after_setup_task_logger,
+    task_failure,
     worker_process_init,
 )
+
+
+@task_failure.connect
+def _on_task_failure(
+    sender=None,
+    task_id=None,
+    exception=None,
+    traceback=None,
+    einfo=None,
+    **kwargs,
+):
+    """Report failed tasks explicitly, as Linden and Looply workers do."""
+    if not settings.is_production or not settings.rollbar_access_token:
+        return
+
+    exc_info = None
+    if einfo is not None and getattr(einfo, "exc_info", None):
+        exc_info = einfo.exc_info
+    elif exception is not None:
+        exc_info = (type(exception), exception, traceback)
+    rollbar.report_exc_info(
+        exc_info,
+        extra_data={"task": getattr(sender, "name", None), "task_id": task_id},
+    )
 
 
 @after_setup_logger.connect

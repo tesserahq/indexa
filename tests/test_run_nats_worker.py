@@ -102,6 +102,12 @@ async def test_nats_dispatch_failure_is_reported(monkeypatch):
 
         async def run():
             async with TestNatsBroker(broker):
+                # FastStream 0.7.8 replaces the broker logger with a mock in
+                # test mode. Restore the configured logger so this test
+                # exercises the real error reporting path.
+                monkeypatch.setattr(
+                    broker.config.logger.logger, "logger", run_nats_worker.logger
+                )
                 with pytest.raises(ConnectionError, match="Redis unavailable"):
                     await broker.publish({}, subject="com.test")
 
