@@ -4,8 +4,8 @@ Algolia search provider implementation.
 
 import logging
 from typing import Dict, Any, List
-from algoliasearch.search_client import SearchClient
-from algoliasearch.exceptions import AlgoliaException
+from algoliasearch.search.client import SearchClientSync
+from algoliasearch.http.exceptions import AlgoliaException
 
 from app.providers.base import SearchProvider
 from app.config import Settings
@@ -29,7 +29,7 @@ class AlgoliaProvider(SearchProvider):
         self.app_id = settings.algolia_app_id
         self.api_key = settings.algolia_api_key
 
-        self.client = SearchClient.create(self.app_id, self.api_key)
+        self.client = SearchClientSync(self.app_id, self.api_key)
 
     @property
     def name(self) -> str:
@@ -52,10 +52,9 @@ class AlgoliaProvider(SearchProvider):
             raise ValueError("Document must have a 'source' field")
 
         index_name = self._get_index_name(source, entity_type)
-        index = self.client.init_index(index_name)
-
         try:
-            index.save_object(document).wait()
+            response = self.client.save_object(index_name=index_name, body=document)
+            self.client.wait_for_task(index_name=index_name, task_id=response.task_id)
             logger.debug(
                 f"Upserted document {document.get('id')} to Algolia index {index_name}"
             )
@@ -97,9 +96,10 @@ class AlgoliaProvider(SearchProvider):
 
         # Upsert to each index
         for index_name, docs in documents_by_index.items():
-            index = self.client.init_index(index_name)
             try:
-                index.save_objects(docs).wait()
+                self.client.save_objects(
+                    index_name=index_name, objects=docs, wait_for_tasks=True
+                )
                 logger.debug(
                     f"Upserted {len(docs)} documents to Algolia index {index_name}"
                 )
@@ -123,10 +123,11 @@ class AlgoliaProvider(SearchProvider):
             logger.warning(f"Invalid document_id format: {document_id}")
             return
 
-        index = self.client.init_index(index_name)
-
         try:
-            index.delete_object(document_id).wait()
+            response = self.client.delete_object(
+                index_name=index_name, object_id=document_id
+            )
+            self.client.wait_for_task(index_name=index_name, task_id=response.task_id)
             logger.debug(
                 f"Deleted document {document_id} from Algolia index {index_name}"
             )
@@ -158,9 +159,10 @@ class AlgoliaProvider(SearchProvider):
 
         # Delete from each index
         for index_name, ids in ids_by_index.items():
-            index = self.client.init_index(index_name)
             try:
-                index.delete_objects(ids).wait()
+                self.client.delete_objects(
+                    index_name=index_name, object_ids=ids, wait_for_tasks=True
+                )
                 logger.debug(
                     f"Deleted {len(ids)} documents from Algolia index {index_name}"
                 )
@@ -177,11 +179,10 @@ class AlgoliaProvider(SearchProvider):
         Args:
             index_name: The name of the index (should include prefix)
         """
-        index = self.client.init_index(index_name)
         # Algolia creates indices automatically on first write, so this is mostly a no-op
         # But we can verify it exists
         try:
-            index.get_settings()
+            self.client.get_settings(index_name=index_name)
             logger.debug(f"Algolia index {index_name} exists")
         except AlgoliaException as e:
             logger.warning(f"Algolia index {index_name} may not exist: {e}")
