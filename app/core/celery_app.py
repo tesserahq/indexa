@@ -3,6 +3,7 @@ from celery import Celery
 from tessera_sdk.config import get_settings as get_sdk_settings
 
 from app.config import get_settings
+from app.core.error_reporting import setup_error_reporting
 
 settings = get_settings()
 redis_settings = get_sdk_settings()
@@ -34,11 +35,24 @@ celery_app.conf.update(
 
 celery_app.autodiscover_tasks(["app.tasks"])  # ensure tasks are registered explicitly
 
-from celery.signals import worker_process_init  # noqa: E402
+from celery.signals import (  # noqa: E402
+    after_setup_logger,
+    after_setup_task_logger,
+    worker_process_init,
+)
+
+
+@after_setup_logger.connect
+@after_setup_task_logger.connect
+def _on_worker_logging_setup(logger, **kwargs):
+    # Celery replaces root handlers during startup. Task loggers also have
+    # their own handlers and do not propagate to the root logger by default.
+    setup_error_reporting(settings, logger=logger)
 
 
 @worker_process_init.connect
 def _on_worker_process_init(sender, **kwargs):
+    setup_error_reporting(settings)
     # Fires once per (post-fork) worker child process, unlike worker_init which
     # runs pre-fork in the parent — the OTLP gRPC exporter connection is not
     # fork-safe, so tracing must be set up here.
