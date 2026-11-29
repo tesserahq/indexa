@@ -2,8 +2,6 @@ import logging
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
-import rollbar
-from rollbar.logger import RollbarHandler
 from rollbar.contrib.fastapi import ReporterMiddleware as RollbarMiddleware
 from fastapi_pagination import add_pagination
 from tessera_sdk.server.health import get_livez_readyz_router
@@ -18,6 +16,7 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from app.telemetry import setup_tracing
 from app.exceptions.handlers import register_exception_handlers
 from app.core.logging_config import get_logger
+from app.core.error_reporting import setup_error_reporting
 from app.db import db_manager
 from app.utils.metrics import PrometheusMiddleware, metrics
 from tessera_sdk.server.dependencies.auth import get_current_user
@@ -43,16 +42,7 @@ def create_app(testing: bool = False, auth_middleware=None) -> FastAPI:
     settings = get_settings()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    if settings.is_production:
-        # Initialize Rollbar SDK with your server-side access token
-        rollbar.init(settings.rollbar_access_token, environment=settings.environment)
-
-        # Report ERROR and above to Rollbar
-        rollbar_handler = RollbarHandler()
-        rollbar_handler.setLevel(logging.ERROR)
-
-        # Attach Rollbar handler to the root logger
-        logger.addHandler(rollbar_handler)
+    if setup_error_reporting(settings):
         app.add_middleware(RollbarMiddleware)
 
     if not testing and not settings.disable_auth:

@@ -1,6 +1,8 @@
 import asyncio
 import sys
+import rollbar
 from app.config import get_settings
+from app.core.error_reporting import setup_error_reporting
 from app.core.logging_config import LoggingConfig, get_logger
 from app.tasks.process_nats_event import process_nats_event_task
 from faststream import FastStream
@@ -30,8 +32,10 @@ async def _run_async() -> None:
         logger.error("NATS is not enabled in settings!")
         sys.exit(1)
 
-    broker = NatsBroker(settings.nats_url)
-    app = FastStream(broker)
+    # FastStream's default logger does not propagate to the root Rollbar
+    # handler. Use our logger for broker/handler errors as well as startup.
+    broker = NatsBroker(settings.nats_url, logger=logger)
+    app = FastStream(broker, logger=logger)
 
     @app.on_startup
     async def on_startup():
@@ -74,7 +78,15 @@ async def _run_async() -> None:
 
 def main() -> None:
     """Synchronous entry point for process managers."""
-    asyncio.run(_run_async())
+    reporting_enabled = setup_error_reporting()
+    try:
+        asyncio.run(_run_async())
+    except Exception:
+        logger.exception("NATS worker failed")
+        raise
+    finally:
+        if reporting_enabled:
+            rollbar.wait()
 
 
 if __name__ == "__main__":
