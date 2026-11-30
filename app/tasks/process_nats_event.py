@@ -2,18 +2,18 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy.orm import Session
+from tessera_sdk.clients.identies import IdentiesClient
+from tessera_sdk.infra.m2m_token import M2MTokenClient
 
 from app.config import get_settings
 from app.core.celery_app import celery_app
 from app.core.logging_config import get_logger
 from app.db import on_commit, session_scope
-from app.schemas.event import EventCreate
-from app.schemas.user import UserOnboard
 from app.repositories.event_repository import EventRepository
 from app.repositories.user_repository import UserRepository
+from app.schemas.event import EventCreate
+from app.schemas.user import UserOnboard
 from app.tasks.index_entity_task import index_entity_task
-from tessera_sdk.clients.identies import IdentiesClient
-from tessera_sdk.infra.m2m_token import M2MTokenClient
 
 logger = get_logger("process_nats_event_task")
 
@@ -100,15 +100,13 @@ def _fetch_identies_user(user_id: str) -> UserOnboard:
     """Read a user from Identies. No database access."""
     identies_client = IdentiesClient(
         base_url=get_settings().identies_base_url,
-        # TODO: This is a temporary solution, we need to move this into jobs
-        timeout=320,  # Shorter timeout for middleware
-        max_retries=1,  # Fewer retries for middleware
+        timeout=320,
         api_token=_get_m2m_token(),
     )
 
     identies_user = identies_client.get_user(user_id)
     return UserOnboard(
-        id=UUID(identies_user.id),
+        id=identies_user.id,
         email=identies_user.email,
         first_name=identies_user.first_name,
         last_name=identies_user.last_name,
